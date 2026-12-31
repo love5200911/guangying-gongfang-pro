@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,7 +38,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.RgbAdjustment
@@ -108,9 +108,8 @@ private fun StudioApp() {
         onDispose { try { previewLut?.release() } catch (_: Exception) { } }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            keepReadPermission(context, uri)
             mediaUri = uri
             mediaKind = "image"
             mediaName = queryDisplayName(context, uri)
@@ -129,7 +128,7 @@ private fun StudioApp() {
             mediaKind = "video"
             mediaName = queryDisplayName(context, uri)
             activeTab = "编辑"
-            status = "视频已导入，可实时预览调色效果"
+            status = "视频已播放；调整下方滑块可实时预览调色"
             exposure = 0f
             contrast = 0f
             saturation = 0f
@@ -166,16 +165,20 @@ private fun StudioApp() {
         if (mediaKind == "video" && mediaUri != null) {
             player.setVideoEffects(videoEffects)
             player.setMediaItem(MediaItem.fromUri(mediaUri!!))
+            player.playWhenReady = true
             player.prepare()
         } else {
             player.clearMediaItems()
         }
         if (mediaKind == "image" && mediaUri != null) {
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching { decodeSampledBitmap(context, mediaUri!!, 1200) }.getOrNull()
+            val decodedResult = withContext(Dispatchers.IO) {
+                runCatching { decodeSampledBitmap(context, mediaUri!!, 1200) }
             }
-            sourcePreview = decoded
-            if (decoded == null) status = "照片读取失败，请重新导入"
+            decodedResult.onSuccess { sourcePreview = it }
+            decodedResult.onFailure {
+                sourcePreview = null
+                status = "照片导入失败：${it.localizedMessage ?: it.javaClass.simpleName}"
+            }
         }
     }
 
@@ -192,6 +195,9 @@ private fun StudioApp() {
     LaunchedEffect(videoEffects) {
         if (mediaKind == "video" && mediaUri != null) {
             runCatching { player.setVideoEffects(videoEffects) }
+                .onFailure {
+                    status = "视频调色更新失败：${it.localizedMessage ?: it.javaClass.simpleName}"
+                }
         }
     }
     LaunchedEffect(activeTab) {
@@ -256,7 +262,7 @@ private fun StudioApp() {
                     "编辑" -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             ActionButton("导入照片", Icons.Default.AddPhotoAlternate, Modifier.weight(1f)) {
-                                imagePicker.launch(arrayOf("image/*"))
+                                imagePicker.launch("image/*")
                             }
                             ActionButton("导入视频", Icons.Default.VideoLibrary, Modifier.weight(1f)) {
                                 videoPicker.launch(arrayOf("video/*"))
@@ -510,9 +516,27 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
 }
 
 private fun decodeSampledBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap {
+    require(maxDimension > 0) { "图片尺寸参数无效" }
+
+    // ImageDecoder supports modern formats such as HEIF/HEIC and WebP on Android 9+.
+    if (Build.VERSION.SDK_INT >= 28) {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val width = info.size.width.coerceAtLeast(1)
+            val height = info.size.height.coerceAtLeast(1)
+            val scale = minOf(1f, maxDimension.toFloat() / maxOf(width, height).toFloat())
+            decoder.setTargetSize(
+                (width * scale).toInt().coerceAtLeast(1),
+                (height * scale).toInt().coerceAtLeast(1)
+            )
+            decoder.isMutableRequired = true
+        }
+    }
+
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        ?: error("无法读取照片")
+        ?: error("无法打开图片文件")
+    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "图片格式无法识别或文件已损坏" }
     var sample = 1
     while (bounds.outWidth / sample > maxDimension || bounds.outHeight / sample > maxDimension) sample *= 2
     val options = BitmapFactory.Options().apply {
@@ -521,7 +545,7 @@ private fun decodeSampledBitmap(context: Context, uri: Uri, maxDimension: Int): 
         inMutable = true
     }
     return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-        ?: error("照片解码失败")
+        ?: error("图片解码失败，请尝试 JPG、PNG 或 WebP 文件")
 }
 
 private fun exportEditedPhoto(
@@ -570,7 +594,17 @@ private fun makeVideoEffects(
     exposure: Float, contrast: Float, saturation: Float, temperature: Float, lut: SingleColorLut?
 ): List<Effect> {
     val effects = ArrayList<Effect>()
-    if (exposure != 0f) effects.add(Brightness(exposure))
+    if (exposure != 0f) {
+        // Exposure is measured in EV: +1 EV doubles the linear channel values.
+        val exposureScale = Math.pow(2.0, exposure.toDouble()).toFloat()
+        effects.add(
+            RgbAdjustment.Builder()
+                .setRedScale(exposureScale)
+                .setGreenScale(exposureScale)
+                .setBlueScale(exposureScale)
+                .build()
+        )
+    }
     if (contrast != 0f) effects.add(Contrast(contrast))
     if (saturation != 0f) effects.add(HslAdjustment.Builder().adjustSaturation(saturation * 100f).build())
     if (temperature != 0f) {
