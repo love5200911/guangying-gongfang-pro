@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>光影工坊 Pro · 下载中心</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 0,#24324b 0,#0b1020 52%,#070b13 100%);color:#f4f2ed}
+main{width:min(100%,520px);padding:32px;border:1px solid #344158;border-radius:24px;background:rgba(13,20,34,.88);box-shadow:0 24px 80px #0008}
+.mark{width:58px;height:58px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(145deg,#263b58,#0c1424);border:1px solid #c9ad76;color:#e4c991;font-size:27px}
+h1{font-size:25px;margin:20px 0 8px;letter-spacing:.04em}p{color:#aeb9c9;line-height:1.7;margin:0 0 24px}
+label{display:block;font-size:13px;color:#d8c69f;margin-bottom:9px}
+input{width:100%;height:52px;border-radius:12px;border:1px solid #46536a;background:#080e19;color:#fff;padding:0 14px;font-size:15px;outline:none}
+input:focus{border-color:#d4b77c;box-shadow:0 0 0 3px #d4b77c22}
+button{width:100%;height:52px;margin-top:14px;border:0;border-radius:12px;background:linear-gradient(110deg,#d9c08e,#b99458);color:#151923;font-weight:700;font-size:16px}
+.note{font-size:12px;margin-top:16px;color:#8491a4}
+</style>
+</head>
+<body><main>
+<div class="mark" aria-hidden="true">◉</div>
+<h1>光影工坊 Pro</h1>
+<p>下载中心 · 粘贴有效的文件下载链接，点击按钮开始下载。</p>
+<form id="downloadForm">
+<label for="fileUrl">下载链接</label>
+<input id="fileUrl" type="url" inputmode="url" placeholder="https://example.com/app.apk" required>
+<button type="submit">立即下载</button>
+</form>
+<div class="note">请使用可信来源的下载链接。若链接指向网页而非文件，浏览器可能会打开网页而不是下载文件。</div>
+</main>
+<script>
+document.getElementById('downloadForm').addEventListener('submit',function(e){
+ e.preventDefault();
+ const field=document.getElementById('fileUrl');
+ try{
+  const u=new URL(field.value.trim());
+  if(u.protocol!=='https:'&&u.protocol!=='http:')throw new Error();
+  window.location.assign(u.href);
+ }catch(_){field.setCustomValidity('请输入有效的 http 或 https 下载链接。');field.reportValidity();field.setCustomValidity('');}
+});
+</script></body></html>
